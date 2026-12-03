@@ -1,0 +1,77 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SafeCore | Login</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: #f1f5f9;
+            font-family: Arial, sans-serif;
+        }
+        .login-box {
+            width: 90%;
+            max-width: 400px;
+            padding: 36px;
+            background: white;
+            border-radius: 14px;
+            box-shadow: 0 8px 30px rgba(0,0,0,.08);
+        }
+        h1 { color: #123b5d; margin-bottom: 8px; }
+        p { color: #64748b; }
+        label { display: block; margin-top: 18px; font-weight: bold; }
+        input {
+            width: 100%;
+            padding: 12px;
+            margin-top: 8px;
+            border: 1px solid #cbd5e1;
+            border-radius: 7px;
+        }
+        button {
+            width: 100%;
+            margin-top: 24px;
+            padding: 13px;
+            background: #123b5d;
+            color: white;
+            border: 0;
+            border-radius: 7px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+        .error { color: #dc2626; margin-top: 12px; }
+        .link { text-align: center; margin-top: 20px; }
+        a { color: #1769aa; text-decoration: none; }
+    </style>
+</head>
+<body>
+    <div class="login-box">
+        <h1>SafeCore</h1>
+        <p>Safety Performance Dashboard</p>
+
+        {% if error %}
+        <div class="error">{{ error }}</div>
+        {% endif %}
+
+        <form method="POST">
+            <label>Username</label>
+            <input type="text" name="username" required>
+
+            <label>Password</label>
+            <input type="password" name="password" required>
+
+            <button type="submit">Login</button>
+        </form>
+
+        <div class="link">
+            Don't have an account? <a href="{{ url_for('register') }}">Register</a>
+        </div>
+    </div>
+</body>
+</html>
