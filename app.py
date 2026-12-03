@@ -175,12 +175,24 @@ def login_required(view):
     return wrapped
 
 
+
 def init_db():
     with open(SEED, encoding="utf-8") as f:
         seed = json.load(f)
 
     with connect() as c:
+        # Create users table
         if c.is_pg:
+            c.execute("""
+                CREATE TABLE IF NOT EXISTS users (
+                    id SERIAL PRIMARY KEY,
+                    username TEXT UNIQUE NOT NULL,
+                    password TEXT NOT NULL,
+                    full_name TEXT,
+                    email TEXT
+                )
+            """)
+
             c.execute("""
                 CREATE TABLE IF NOT EXISTS monthly_records (
                     id SERIAL PRIMARY KEY,
@@ -190,6 +202,16 @@ def init_db():
                 )
             """)
         else:
+            c.execute("""
+                CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT UNIQUE NOT NULL,
+                    password TEXT NOT NULL,
+                    full_name TEXT,
+                    email TEXT
+                )
+            """)
+
             c.execute("""
                 CREATE TABLE IF NOT EXISTS monthly_records (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
