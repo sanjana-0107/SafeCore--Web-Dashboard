@@ -151,6 +151,7 @@ def get_current_user():
     if not user_id:
         return None
     with connect() as c:
+        
         row = c.execute(
             "SELECT id, username, full_name, email FROM users WHERE id=?",
             (user_id,)
@@ -173,6 +174,7 @@ def login_required(view):
             return redirect(url_for("login", next=request.full_path if request.full_path != "/" else None))
         return view(*args, **kwargs)
     return wrapped
+
 
 
 
@@ -219,6 +221,8 @@ def init_db():
                 )
             """)
 
+        _migrate_users_table(c)
+
         for rec in seed["records"]:
             c.execute("""
                 INSERT INTO monthly_records
@@ -230,6 +234,7 @@ def init_db():
                 json.dumps(rec),
                 datetime.now().isoformat(timespec="seconds")
             ))
+
 
 
 @app.route("/")
