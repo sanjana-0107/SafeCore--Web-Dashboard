@@ -238,6 +238,64 @@ def index():
     user = get_current_user()
     return render_template("index.html", metrics=metrics(), current_user=user["username"], current_user_name=user["full_name"])
 
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        full_name = request.form.get("full_name", "").strip()
+        email = request.form.get("email", "").strip()
+        password = request.form.get("password", "")
+
+        if not username or not password:
+            return render_template("register.html", error="Username and password are required.")
+
+        if len(password) < 8:
+            return render_template("register.html", error="Password must be at least 8 characters.")
+
+        try:
+            password_hash = generate_password_hash(password)
+
+            with connect() as c:
+                c.execute("""
+                    INSERT INTO users (username, password_hash, full_name, email)
+                    VALUES (?, ?, ?, ?)
+                """, (username, password_hash, full_name, email))
+
+            return redirect(url_for("login"))
+
+        except Exception:
+            return render_template("register.html", error="Username may already exist. Please try another.")
+
+    return render_template("register.html")
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+
+        with connect() as c:
+            user = c.execute("""
+                SELECT id, username, password_hash
+                FROM users
+                WHERE username = ?
+            """, (username,)).fetchone()
+
+        if user and check_password_hash(user["password_hash"], password):
+            session["user_id"] = user["id"]
+            return redirect(request.args.get("next") or url_for("index"))
+
+        return render_template("login.html", error="Invalid username or password.")
+
+    return render_template("login.html")
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
 
 @app.route("/api/data")
 @login_required
