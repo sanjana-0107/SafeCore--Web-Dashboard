@@ -241,7 +241,13 @@ def init_db():
 @login_required
 def index():
     user = get_current_user()
-    return render_template("index.html", metrics=metrics(), current_user=user["username"], current_user_name=user["full_name"])
+    return render_template(
+        "index.html",
+        metrics=metrics(),
+        current_user=user["username"],
+        current_user_name=user["full_name"]
+    )
+
 
 @app.route("/register", methods=["GET", "POST"])
 def register():
@@ -259,7 +265,6 @@ def register():
 
         try:
             password_hash = generate_password_hash(password)
-
             with connect() as c:
                 c.execute("""
                     INSERT INTO users (username, password_hash, full_name, email)
