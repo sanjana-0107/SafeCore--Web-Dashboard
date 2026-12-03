@@ -176,31 +176,40 @@ def login_required(view):
 
 
 def init_db():
-    seed = json.load(open(SEED, encoding="utf-8"))
+    with open(SEED, encoding="utf-8") as f:
+        seed = json.load(f)
 
     with connect() as c:
-        c.execute("""
-            CREATE TABLE IF NOT EXISTS monthly_records(
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                month TEXT UNIQUE NOT NULL,
-                payload TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-        """)
+        if c.is_pg:
+            c.execute("""
+                CREATE TABLE IF NOT EXISTS monthly_records (
+                    id SERIAL PRIMARY KEY,
+                    month TEXT UNIQUE NOT NULL,
+                    payload TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+        else:
+            c.execute("""
+                CREATE TABLE IF NOT EXISTS monthly_records (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    month TEXT UNIQUE NOT NULL,
+                    payload TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
 
         for rec in seed["records"]:
-            c.execute(
-                """
-                INSERT OR IGNORE INTO monthly_records
+            c.execute("""
+                INSERT INTO monthly_records
                 (month, payload, updated_at)
                 VALUES (?, ?, ?)
-                """,
-                (
-                    rec["month"],
-                    json.dumps(rec),
-                    datetime.now().isoformat(timespec="seconds")
-                )
-            )
+                ON CONFLICT(month) DO NOTHING
+            """, (
+                rec["month"],
+                json.dumps(rec),
+                datetime.now().isoformat(timespec="seconds")
+            ))
 
 @app.route("/")
 @login_required
