@@ -7,6 +7,9 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from werkzeug.security import generate_password_hash, check_password_hash
 
+app = Flask(__name__)
+app.secret_key = os.environ.get("SECRET_KEY", "safety-performance-dashboard-dev-key")
+
 BASE = os.path.dirname(os.path.abspath(__file__))
 SEED = os.path.join(BASE, "seed_data.json")
 
@@ -143,333 +146,61 @@ def _migrate_users_table(c):
             c.execute("ALTER TABLE users ADD COLUMN email TEXT")
 
 
-def init_db():
-    with open(SEED, encoding="utf-8") as f:
-        seed = json.load(f)
-    with connect() as c:
-        if c.is_pg:
-            c.execute("""
-                CREATE TABLE IF NOT EXISTS monthly_records (
-                    id SERIAL PRIMARY KEY,
-                    month TEXT UNIQUE NOT NULL,
-                    payload TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                )
-            """)
-            c.execute("""
-                CREATE TABLE IF NOT EXISTS users (
-                    id SERIAL PRIMARY KEY,
-                    full_name TEXT,
-                    email TEXT UNIQUE,
-                    username TEXT UNIQUE NOT NULL,
-                    password_hash TEXT NOT NULL,
-                    role TEXT NOT NULL DEFAULT 'user',
-                    created_at TEXT NOT NULL
-                )
-            """)
-        else:
-            c.execute("""
-                CREATE TABLE IF NOT EXISTS monthly_records (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    month TEXT UNIQUE NOT NULL,
-                    payload TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                )
-            """)
-            c.execute("""
-                CREATE TABLE IF NOT EXISTS users (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    full_name TEXT,
-                    email TEXT UNIQUE,
-                    username TEXT UNIQUE NOT NULL,
-                    password_hash TEXT NOT NULL,
-                    role TEXT NOT NULL DEFAULT 'user',
-                    created_at TEXT NOT NULL
-                )
-            """)
-        _migrate_users_table(c)
-
-        if c.execute("SELECT COUNT(*) FROM monthly_records").fetchone()[0] == 0:
-            for rec in seed["records"]:
-                c.execute(
-                    "INSERT INTO monthly_records(month, payload, updated_at) VALUES (?, ?, ?)",
-                    (rec["month"], json.dumps(rec), datetime.now().isoformat(timespec="seconds"))
-                )
-    ensure_env_admin()
-
-
-def has_users():
-    with connect() as c:
-        return c.execute("SELECT COUNT(*) FROM users").fetchone()[0] > 0
-
-
-def register_user(full_name, email, username, password, role="user"):
-    full_name = (full_name or "").strip()
-    email = (email or "").strip().lower()
-    username = (username or "").strip()
-
-    if len(full_name) < 2 or len(full_name) > 100:
-        raise ValueError("Full name must be between 2 and 100 characters.")
-    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
-        raise ValueError("Please enter a valid email address.")
-    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,50}", username):
-        raise ValueError("Username must be 3-50 characters and contain only letters, numbers, '.', '_' or '-'.")
-    if not password or len(password) < 8:
-        raise ValueError("Password must be at least 8 characters long.")
-
-    pw_hash = generate_password_hash(password)
-    now = datetime.now().isoformat(timespec="seconds")
-
-    with connect() as c:
-        dup_user = c.execute(
-            "SELECT id FROM users WHERE LOWER(username)=LOWER(?)",
-            (username,)
-        ).fetchone()
-        if dup_user:
-            raise ValueError("An account with this username already exists.")
-
-        dup_email = c.execute(
-            "SELECT id FROM users WHERE email IS NOT NULL AND email != '' AND LOWER(email)=LOWER(?)",
-            (email,)
-        ).fetchone()
-        if dup_email:
-            raise ValueError("An account with this email address is already registered.")
-
-        c.execute(
-            "INSERT INTO users(full_name, email, username, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (full_name, email, username, pw_hash, role, now)
-        )
-
-
-def create_or_update_user(username, password, role="admin", overwrite=False, full_name=None, email=None):
-    username = (username or "").strip()
-    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,50}", username):
-        raise ValueError("Username must be 3-50 characters and contain only letters, numbers, '.', '_' or '-'.")
-    if not password or len(password) < 8:
-        raise ValueError("Password must be at least 8 characters long.")
-    pw_hash = generate_password_hash(password)
-    now = datetime.now().isoformat(timespec="seconds")
-    clean_email = (email or "").strip().lower() or None
-    clean_name = (full_name or username).strip()
-
-    with connect() as c:
-        existing = c.execute("SELECT id FROM users WHERE LOWER(username)=LOWER(?)", (username,)).fetchone()
-        if existing:
-            if not overwrite:
-                raise ValueError(f"User '{username}' already exists.")
-            c.execute(
-                "UPDATE users SET username=?, password_hash=?, role=?, full_name=COALESCE(full_name, ?), email=COALESCE(email, ?) WHERE id=?",
-                (username, pw_hash, role, clean_name, clean_email, existing[0])
-            )
-            return
-        c.execute(
-            "INSERT INTO users(full_name, email, username, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (clean_name, clean_email, username, pw_hash, role, now)
-        )
-
-
-def ensure_env_admin():
-    """Optionally provision initial admin from environment variables."""
-    env_pass = os.environ.get("SAFECORE_ADMIN_PASSWORD")
-    if not env_pass:
-        return
-    env_user = (os.environ.get("SAFECORE_ADMIN_USER") or "admin").strip()
-    env_email = (os.environ.get("SAFECORE_ADMIN_EMAIL") or "").strip() or None
-    reset_flag = os.environ.get("SAFECORE_ADMIN_RESET", "").lower() in ("1", "true", "yes")
-    if not has_users() or reset_flag:
-        create_or_update_user(env_user, env_pass, role="admin", overwrite=reset_flag, full_name="SafeCore Administrator", email=env_email)
-
-
-TEMPLATES_DIR = os.path.join(BASE, "templates")
-
-app = Flask(
-    __name__,
-    template_folder=TEMPLATES_DIR,
-    static_folder=os.path.join(BASE, "static")
-)
-app.secret_key = os.environ.get("SAFETY_DASHBOARD_SECRET_KEY") or os.environ.get("SAFECORE_SECRET_KEY") or "change-this-local-dashboard-secret"
-app.config["SESSION_COOKIE_HTTPONLY"] = True
-app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=7)
-
-import jinja2
-
-template_search_paths = [
-    TEMPLATES_DIR,
-    BASE,
-    os.path.join(os.getcwd(), "templates"),
-    os.getcwd(),
-    os.path.join(BASE, "..", "templates"),
-    os.path.join(BASE, "safety_performance_web", "templates"),
-    os.path.join(BASE, "safety_performance_web"),
-    os.path.join(os.getcwd(), "safety_performance_web", "templates"),
-    os.path.join(os.getcwd(), "safety_performance_web"),
-]
-unique_template_paths = []
-seen_template_paths = set()
-for p in template_search_paths:
-    norm = os.path.normpath(os.path.abspath(p))
-    if norm not in seen_template_paths and os.path.isdir(norm):
-        seen_template_paths.add(norm)
-        unique_template_paths.append(norm)
-
-if unique_template_paths:
-    app.jinja_loader = jinja2.ChoiceLoader([jinja2.FileSystemLoader(p) for p in unique_template_paths])
-
-# Initialize DB on import for WSGI deployments
-init_db()
-
-
-def is_safe_next_url(target):
-    if not target:
-        return False
-    parsed = urlparse(target)
-    return parsed.scheme == "" and parsed.netloc == "" and target.startswith("/") and not target.startswith("//")
-
-
 def get_current_user():
-    uid = session.get("user_id")
-    if not uid:
+    user_id = session.get("user_id")
+    if not user_id:
         return None
     with connect() as c:
-        row = c.execute("SELECT id, username, full_name, email, role FROM users WHERE id=?", (uid,)).fetchone()
+        row = c.execute(
+            "SELECT id, username, full_name, email FROM users WHERE id=?",
+            (user_id,)
+        ).fetchone()
     if not row:
-        session.clear()
+        session.pop("user_id", None)
         return None
-    return {
+    return dict(row) if isinstance(row, sqlite3.Row) else {
         "id": row["id"],
         "username": row["username"],
-        "full_name": row["full_name"] or row["username"],
-        "email": row["email"] or "",
-        "role": row["role"],
+        "full_name": row["full_name"],
+        "email": row["email"]
     }
 
 
-def login_required(fn):
-    @wraps(fn)
-    def wrapper(*args, **kwargs):
-        user = get_current_user()
-        if not user:
-            if request.path.startswith("/api/") or request.is_json:
-                return jsonify(ok=False, error="Authentication required"), 401
-            return redirect(url_for("login", next=request.path))
-        return fn(*args, **kwargs)
-    return wrapper
+def login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if get_current_user() is None:
+            return redirect(url_for("login", next=request.full_path if request.full_path != "/" else None))
+        return view(*args, **kwargs)
+    return wrapped
 
 
-@app.route("/login", methods=["GET", "POST"])
-def login():
-    if get_current_user():
-        return redirect(url_for("index"))
+def init_db():
+    seed = json.load(open(SEED, encoding="utf-8"))
 
-    next_url = request.args.get("next") or request.form.get("next") or ""
-    info_msg = None
-    if request.args.get("logged_out") == "1":
-        info_msg = "You have been logged out successfully."
-    elif request.args.get("registered") == "1":
-        info_msg = "Account created successfully. Please sign in to continue."
+    with connect() as c:
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS monthly_records(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                month TEXT UNIQUE NOT NULL,
+                payload TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
 
-    if request.method == "POST":
-        if request.is_json:
-            d = request.get_json(silent=True) or {}
-            identifier = (d.get("identifier") or d.get("username") or d.get("email") or "").strip()
-            password = d.get("password") or ""
-            remember = bool(d.get("remember"))
-        else:
-            identifier = (request.form.get("identifier") or request.form.get("username") or "").strip()
-            password = request.form.get("password") or ""
-            remember = request.form.get("remember") in ("on", "true", "1", "yes")
-
-        if not identifier or not password:
-            err = "Please enter your username/email and password."
-            if request.is_json:
-                return jsonify(ok=False, error=err), 400
-            return render_template("login.html", error=err, identifier=identifier, remember=remember, next_url=next_url), 400
-
-        with connect() as c:
-            row = c.execute(
-                """SELECT id, username, full_name, email, password_hash, role
-                   FROM users
-                   WHERE LOWER(username)=LOWER(?)
-                      OR (email IS NOT NULL AND email != '' AND LOWER(email)=LOWER(?))""",
-                (identifier, identifier)
-            ).fetchone()
-
-        if not row or not check_password_hash(row["password_hash"], password):
-            err = "Invalid username/email or password. Please try again."
-            if request.is_json:
-                return jsonify(ok=False, error=err), 401
-            return render_template("login.html", error=err, identifier=identifier, remember=remember, next_url=next_url), 401
-
-        session.clear()
-        session["user_id"] = row["id"]
-        session["username"] = row["username"]
-        session["full_name"] = row["full_name"] or row["username"]
-        session["role"] = row["role"]
-        session.permanent = remember
-
-        target = next_url if is_safe_next_url(next_url) else url_for("index")
-        if request.is_json:
-            return jsonify(ok=True, redirect=target, username=row["username"])
-        return redirect(target)
-
-    return render_template("login.html", info=info_msg, next_url=next_url)
-
-
-@app.route("/register", methods=["GET", "POST"])
-def register():
-    if get_current_user():
-        return redirect(url_for("index"))
-
-    if request.method == "POST":
-        if request.is_json:
-            d = request.get_json(silent=True) or {}
-            full_name = (d.get("full_name") or "").strip()
-            email = (d.get("email") or "").strip()
-            username = (d.get("username") or "").strip()
-            password = d.get("password") or ""
-            confirm_password = d.get("confirm_password") or ""
-        else:
-            full_name = (request.form.get("full_name") or "").strip()
-            email = (request.form.get("email") or "").strip()
-            username = (request.form.get("username") or "").strip()
-            password = request.form.get("password") or ""
-            confirm_password = request.form.get("confirm_password") or ""
-
-        form_ctx = {"full_name": full_name, "email": email, "username": username}
-
-        if not full_name or not email or not username or not password or not confirm_password:
-            err = "All fields are required."
-            if request.is_json:
-                return jsonify(ok=False, error=err), 400
-            return render_template("register.html", error=err, **form_ctx), 400
-
-        if password != confirm_password:
-            err = "Passwords do not match."
-            if request.is_json:
-                return jsonify(ok=False, error=err), 400
-            return render_template("register.html", error=err, **form_ctx), 400
-
-        try:
-            register_user(full_name, email, username, password, role="user")
-        except ValueError as e:
-            err = str(e)
-            if request.is_json:
-                return jsonify(ok=False, error=err), 400
-            return render_template("register.html", error=err, **form_ctx), 400
-
-        if request.is_json:
-            return jsonify(ok=True, redirect=url_for("login", registered="1"))
-        return redirect(url_for("login", registered="1"))
-
-    return render_template("register.html")
-
-
-@app.route("/logout", methods=["GET", "POST"])
-def logout():
-    session.clear()
-    return redirect(url_for("login", logged_out="1"))
-
+        for rec in seed["records"]:
+            c.execute(
+                """
+                INSERT OR IGNORE INTO monthly_records
+                (month, payload, updated_at)
+                VALUES (?, ?, ?)
+                """,
+                (
+                    rec["month"],
+                    json.dumps(rec),
+                    datetime.now().isoformat(timespec="seconds")
+                )
+            )
 
 @app.route("/")
 @login_required
@@ -578,7 +309,7 @@ def xlsx_export():
     return send_file(bio, as_attachment=True, download_name="safety_performance_export.xlsx")
 
 init_db()
-
+ 
 if __name__ == "__main__":
    
     port = int(os.environ.get("PORT", 5055))
